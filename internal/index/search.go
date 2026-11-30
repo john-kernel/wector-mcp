@@ -611,6 +611,13 @@ func matchPasses(terms []queryTerm) []matchPass {
 func (s *SQLiteStore) candidates(ctx context.Context, terms []queryTerm, site string) ([]candidate, error) {
 	var set pageSet
 	for _, pass := range matchPasses(terms) {
+		// Pages with only some of the terms just fill in for a lack of
+		// better ones. Finding them means scoring every page with any of
+		// the terms, by far the slowest query when one is a common word, so
+		// it is skipped when the stricter passes found a full page of results.
+		if pass.partial && len(set.pages) >= MaxSearchLimit {
+			break
+		}
 		for _, expr := range pass.exprs {
 			if err := s.match(ctx, expr, pass.partial, site, terms, &set); err != nil {
 				return nil, err
@@ -644,8 +651,9 @@ func (s *SQLiteStore) match(ctx context.Context, expr string, partial bool, site
 		args = []any{weightDomain, weightSegments, weightKeywords, expr}
 	}
 	if site != "" {
-		sqlText += ` AND (u.domain = ? OR u.domain LIKE '%.' || ?)`
-		args = append(args, site, site)
+		cond, condArgs := inSite("u.domain", site)
+		sqlText += ` AND ` + cond
+		args = append(args, condArgs...)
 	}
 	sqlText += ` ORDER BY rank LIMIT ?`
 	args = append(args, matchPool)
@@ -674,13 +682,22 @@ func (s *SQLiteStore) match(ctx context.Context, expr string, partial bool, site
 	return nil
 }
 
+// inSite returns an SQL condition that holds when column is site or one of
+// its subdomains, and the arguments for its placeholders. Unlike LIKE, it
+// takes no character of the site for a wildcard.
+func inSite(column, site string) (string, []any) {
+	return `(` + column + ` = ? OR substr(` + column + `, -length(?) - 1) = '.' || ?)`,
+		[]any{site, site, site}
+}
+
 // browseSite lists a site's URLs, shallowest first.
 func (s *SQLiteStore) browseSite(ctx context.Context, site string, limit int) ([]SearchResult, error) {
+	cond, args := inSite("domain", site)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT scheme, domain, path FROM urls
-		WHERE domain = ?1 OR domain LIKE '%.' || ?1
+		WHERE `+cond+`
 		ORDER BY length(path) - length(replace(path, '/', '')), length(path), domain, path
-		LIMIT ?2`, site, limit)
+		LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("browse site %s: %w", site, err)
 	}
@@ -851,7 +868,9 @@ func assess(terms []queryTerm, runs []join, domain, path string) relevance {
 				switch {
 				case a.to+1 == b.from, a == b:
 					closeness = 1 // side by side and in order, or one word for both
-				case words[a.to].segment == words[b.from].segment:
+				case b.to+1 == a.from, words[a.to].segment == words[b.from].segment:
+					// Side by side the other way round, as REST paths put
+					// "create customer" (/customers/create), or in one segment.
 					closeness = 0.5
 				}
 				near = math.Max(near, closeness*math.Min(a.credit, b.credit))

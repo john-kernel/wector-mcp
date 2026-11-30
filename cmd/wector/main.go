@@ -152,14 +152,14 @@ func (a *app) searchURLs() mcp.ToolHandlerFor[searchURLsInput, searchURLsOutput]
 				out.Hint = "No indexed URL matches. Pass a domain (or site:example.com) to index a site and search it, or call check_sitestore to see what is indexed."
 			default:
 				// Tell "nothing matched" apart from "nothing is stored".
-				any, err := a.store.Search(ctx, "", site, 1)
+				stored, err := a.store.HasURLs(ctx, site)
 				if err != nil {
 					return nil, out, err
 				}
 				switch {
-				case len(any) == 0 && out.Indexed != nil && out.Indexed.Retryable:
+				case !stored && out.Indexed != nil && out.Indexed.Retryable:
 					out.Hint = "The sitemaps for " + site + " could not be reached (see indexed.errors); a later search will try again. Use web search for now."
-				case len(any) == 0:
+				case !stored:
 					out.Hint = "No sitemap URLs could be found for " + site + "; fall back to web search."
 				default:
 					out.Hint = "No URL on " + site + " matches these keywords; try fewer or different keywords."

@@ -13,13 +13,12 @@ import (
 // URL is the normalized form stored in the SQLite urls table.
 //
 // Domain and Path are the identity of a page (enforced unique by the
-// schema); Segments and Keywords are pre-computed search terms so the
-// FTS5 index can answer queries without re-parsing paths.
+// schema); Keywords are pre-computed search terms so the FTS5 index can
+// answer queries without re-parsing paths.
 type URL struct {
 	Scheme   string
 	Domain   string
 	Path     string
-	Segments string
 	Keywords string
 }
 
@@ -49,26 +48,12 @@ func ParsePageURL(raw string) (URL, error) {
 		path = strings.TrimRight(path, "/")
 	}
 
-	segments := pathSegments(path)
 	return URL{
 		Scheme:   u.Scheme,
 		Domain:   domain,
 		Path:     path,
-		Segments: segments,
 		Keywords: ExtractKeywords(path),
 	}, nil
-}
-
-func pathSegments(path string) string {
-	parts := strings.Split(path, "/")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part == "" {
-			continue
-		}
-		out = append(out, part)
-	}
-	return strings.Join(out, " ")
 }
 
 // ParseRobots extracts the value of every Sitemap directive from a
